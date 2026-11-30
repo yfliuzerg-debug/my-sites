@@ -639,11 +639,14 @@ function renderWb(){
     let rowUsed=0;
     cols.forEach(col=>{const v=Number(WBD.alloc[cp.code+'|'+col.id])||0;rowUsed+=v;if(!skipped)colSums[col.id]+=v});
     const rem=poolTot-rowUsed;
+    const isZeroBal=cp.balance<D.minBalance;
+    const fitAdd=Math.max(0,Math.ceil((rowUsed-Math.max(0,cp.balance))/100)*100);
+    const syncBtn=rem<-0.5?'<div class="wb-cap" style="justify-content:flex-end"><button class="chbtn" data-syncadd="'+h(cp.code)+'" data-v="'+fitAdd+'" title="将超额缺口同步进临时追加（百元取整）">补齐缺口</button></div>':(addV>fitAdd?'<div class="wb-cap" style="justify-content:flex-end"><button class="chbtn" data-syncadd="'+h(cp.code)+'" data-v="'+fitAdd+'" title="按当前已填金额收平多余的临时追加">对齐已填</button></div>':'');
     const remCls=rem<-0.5?'over':Math.abs(rem)<1&&poolTot>0?'done':'';
     const tag=cp.isDiscount?(cp.regional?'<span class="chip follow">区域自主</span>':cp.broad?'<span class="chip nodata">宽口径</span>':'<span class="chip ok">折扣</span>'):'<span class="chip" style="background:#f1e8ff;color:#6d28d9">陈列/上市</span>';
     html+='<tr class="'+(skipped?'skip':'')+'"><td class="fix"><div style="display:flex;align-items:flex-start;gap:6px"><input type="checkbox" data-cpchk="'+h(cp.code)+'"'+(skipped?'':' checked')+' style="margin-top:3px;cursor:pointer" title="取消勾选可临时排除此活动"><div><div><b>'+h(cp.desc)+'</b> '+tag+'</div><div class="sub">'+h(cp.code)+' · '+(BU[cp.bu]||cp.bu)+' · '+(cp.start?cp.start.slice(5):'')+'~'+(cp.end?cp.end.slice(5):'')+'</div></div></div></td>'+
       '<td class="n">'+money(cp.balance)+'</td>'+
-      '<td class="n"><input class="wb-in add" type="number" step="100" min="0" data-add="'+h(cp.code)+'" value="'+(addV||'')+'" placeholder="0"></td>'+
+      '<td class="n"><input class="wb-in add" type="number" step="100" min="0" data-add="'+h(cp.code)+'" value="'+(addV||'')+'" placeholder="0">'+syncBtn+'</td>'+
       '<td class="n wb-rem '+remCls+'">'+(Math.abs(rem)<1&&poolTot>0?'已分配':money(rem))+'</td>';
 
     for(const col of cols){
@@ -658,7 +661,7 @@ function renderWb(){
         const nKac=bd.kacs.filter(x=>x.checked).length;
         const otherUsed=cp.regional?(nonRegByCust.get(col.code)||0):0;
         html+='<td><input class="wb-in '+(over?'over':'')+'" type="number" step="100" min="0" data-alloc="'+h(key)+'" value="'+(val||'')+'" placeholder="0">'+
-          '<div class="wb-cap"><span class="fill" data-fill="'+h(key)+'" data-cap="'+Math.round(bd.cap)+'" data-rem="'+Math.round(rem+val)+'" title="点击一键填满（取上限与CP剩余的较小值）">上限 '+money(bd.cap)+'</span>'+
+          '<div class="wb-cap"><span class="fill" data-fill="'+h(key)+'" data-cp="'+h(cp.code)+'" data-zero="'+(isZeroBal?'1':'0')+'" data-cap="'+Math.round(bd.cap)+'" data-rem="'+Math.round(rem+val)+'" title="'+(isZeroBal?'0余额活动：点击按上限填入，并自动联动增加临时追加':'点击一键填满（取上限与CP剩余的较小值）')+'">上限 '+money(bd.cap)+'</span>'+
           (bd.chs.length+bd.kacs.length?'<button class="chbtn" data-ch="'+h(key)+'" title="勾选渠道/KAC（已选 '+nCh+' 渠道'+(S.kacOn?' + '+nKac+' KAC':'')+'）">渠道 '+(nCh+nKac)+'/'+(bd.chs.length+bd.kacs.length)+'</button>':'')+'</div>'+
           (otherUsed>0?'<div class="wb-warn">另分'+wan(otherUsed)+'·先批区域自主</div>':'')+'</td>';
       }
@@ -743,9 +746,26 @@ function renderWb(){
     saveWBD();renderWb();
   });
   el.querySelectorAll('.fill[data-fill]').forEach(sp=>sp.onclick=()=>{
+    const key=sp.dataset.fill,cpCode=sp.dataset.cp,isZero=sp.dataset.zero==='1';
     const cap=+sp.dataset.cap||0,rem=+sp.dataset.rem||0;
-    const best=Math.max(0,Math.floor(Math.min(cap,rem)/100)*100);
-    if(best>0)WBD.alloc[sp.dataset.fill]=best;else delete WBD.alloc[sp.dataset.fill];
+    if(isZero){
+      const best=Math.max(0,Math.floor(cap/100)*100);
+      if(best>0)WBD.alloc[key]=best;else delete WBD.alloc[key];
+      const cpObj=(D.allCps||[]).find(c=>c.code===cpCode);
+      const bal=Math.max(0,cpObj?cpObj.balance:0);
+      const used=WBP.cols.reduce((s,c)=>s+(Number(WBD.alloc[cpCode+'|'+c.id])||0),0);
+      const curAdd=Number(WBD.add[cpCode])||0;
+      const needAdd=Math.max(0,Math.ceil((used-bal)/100)*100);
+      if(needAdd>curAdd)WBD.add[cpCode]=needAdd;
+    }else{
+      const best=Math.max(0,Math.floor(Math.min(cap,rem)/100)*100);
+      if(best>0)WBD.alloc[key]=best;else delete WBD.alloc[key];
+    }
+    saveWBD();renderWb();
+  });
+  el.querySelectorAll('button[data-syncadd]').forEach(b=>b.onclick=()=>{
+    const cpCode=b.dataset.syncadd,v=Math.max(0,+b.dataset.v||0);
+    if(v>0)WBD.add[cpCode]=v;else delete WBD.add[cpCode];
     saveWBD();renderWb();
   });
   el.querySelectorAll('.chbtn[data-ch]').forEach(b=>b.onclick=()=>openChModal(b.dataset.ch));
