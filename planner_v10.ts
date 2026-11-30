@@ -884,10 +884,13 @@ export function analyze(a: AnalyzeArgs) {
     const nextQ = scen.map((_, i) => futureMonths.filter((mm) => mm > qEnd).reduce((s, mm) => s + months[mm].fee[i], 0));
     const plannable = cp.balance >= a.minBalance && cp.isDiscount;
     if (!plannable) {
-      // 预算不够的活动只在"核不掉的钱转给谁"里用到：只传每月能做费用
+      // 预算不够的活动在"核不掉的钱转给谁"与"调入0余额常见CP"里用到：传未来月与历史回溯月的可做费用及费率
       poolOut.push({
         id: p.id, lite: true, code: p.code, name: p.name, cp: p.cp, cpDesc: cp.desc, cpBalance: cp.balance, cpEnd: ym(cp.end), bu: cp.bu, channel: p.channel,
-        months: Object.fromEntries(futureMonths.map((mm) => [mm, { inCP: months[mm].inCP, fee: months[mm].fee }])), plannable: false,
+        bucket: BUCKET_LABEL[p.bucket] ?? p.bucket,
+        months: Object.fromEntries(futureMonths.map((mm) => [mm, { inCP: months[mm].inCP, rate: months[mm].rate, fee: months[mm].fee }])),
+        hist: hist.map((x) => ({ mm: x.mm, rate: x.rate, fee: x.fee })),
+        plannable: false,
       });
       continue;
     }
