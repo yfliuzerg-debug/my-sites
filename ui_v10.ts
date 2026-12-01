@@ -457,6 +457,7 @@ const WBD=loadJSON(WB_DRAFT_KEY,null)||{
   months:{},     // colId -> string[] (勾选的月份)
   chSel:{},      // "cp|colId" -> { [poolId]: boolean } (渠道/KAC自定义勾选覆盖)
   skipCps:[],    // 临时排除的CP code[]
+  hideCps:[],    // 从工作台移出的有余额CP code[]
 };
 function saveWBP(){saveJSON(WB_PREF_KEY,WBP)}
 function saveWBD(){saveJSON(WB_DRAFT_KEY,WBD)}
@@ -506,12 +507,14 @@ function cellBreakdown(cpCode,col){
 function wbRows(){
   const all=D.allCps||[];
   const extra=new Set(WBD.extraCps||[]);
+  const hide=new Set(WBD.hideCps||[]);
   return all.filter(c=>{
     if(S.bu&&c.bu!==S.bu)return false;
     if(S.wbType==='disc'&&!c.isDiscount)return false;
     if(S.wbType==='disp'&&c.isDiscount)return false;
     if(S.cp&&c.code!==S.cp)return false;
     if(S.q&&!(c.code+' '+c.desc+' '+c.mech).toLowerCase().includes(S.q.toLowerCase()))return false;
+    if(hide.has(c.code))return false;
     return c.balance>=D.minBalance||extra.has(c.code)||(Number(WBD.add[c.code])||0)>0;
   });
 }
@@ -570,12 +573,13 @@ function renderWb(){
   const cols=WBP.cols;
   const activeCodes=new Set(cols.map(c=>c.id));
   const addableCusts=ALL_CUSTS.filter(c=>!cols.some(x=>x.id===c.code));
-  const zeroCps=(D.allCps||[]).filter(c=>c.balance<D.minBalance&&!(WBD.extraCps||[]).includes(c.code)&&(!S.bu||c.bu===S.bu));
+  const shownCpSet=new Set(cps.map(c=>c.code));
+  const addableCps=(D.allCps||[]).filter(c=>!shownCpSet.has(c.code)&&(!S.bu||c.bu===S.bu)&&(S.wbType!=='disc'||c.isDiscount)&&(S.wbType!=='disp'||!c.isDiscount));
 
   // 统计每个客户本轮在非区域自主折扣 CP 上分配的总额（用于区域自主软提醒）
   const nonRegByCust=new Map();
   (D.allCps||[]).forEach(c=>{
-    if(!c.isDiscount||c.regional||skipSet.has(c.code))return;
+    if(!c.isDiscount||c.regional||skipSet.has(c.code)||(WBD.hideCps||[]).includes(c.code))return;
     cols.forEach(col=>{
       const v=Number(WBD.alloc[c.code+'|'+col.id])||0;
       if(v>0)nonRegByCust.set(col.code,(nonRegByCust.get(col.code)||0)+v);
@@ -602,7 +606,7 @@ function renderWb(){
     '<div class="seg" id="wbType"><button data-v="all" class="'+(S.wbType==='all'?'on':'')+'">全部</button><button data-v="disc" class="'+(S.wbType==='disc'?'on':'')+'">仅折扣</button><button data-v="disp" class="'+(S.wbType==='disp'?'on':'')+'">仅陈列/上市</button></div>'+
     '<select id="wbAddCust" style="max-width:190px"><option value="">+ 移入客户列…</option>'+addableCusts.map(c=>'<option value="'+h(c.code)+'">'+h(short(c.name))+' · '+h(c.code)+' ('+wan(c.histFee)+')</option>').join('')+'</select>'+
     '<button class="btn" id="wbAddSub">+ 添加对账子列</button>'+
-    '<select id="wbAddZero" style="max-width:220px"><option value="">+ 调入0余额常见CP…</option>'+zeroCps.slice(0,40).map(c=>'<option value="'+h(c.code)+'">'+h(c.code+' '+c.desc)+(c.histBudget?' · 历史'+wan(c.histBudget):'')+'</option>').join('')+'</select>'+
+    '<select id="wbAddZero" style="max-width:220px"><option value="">+ 移入活动(CP)…</option>'+addableCps.slice(0,50).map(c=>'<option value="'+h(c.code)+'">'+h(c.code+' '+c.desc)+(c.balance>=D.minBalance?' · 余额'+wan(c.balance):c.histBudget?' · 历史'+wan(c.histBudget):'')+'</option>').join('')+'</select>'+
     '<span class="sp" style="flex:1"></span>'+
     '<button class="btn primary" id="wbExpCsv">导出分配包 (AI填表CSV)</button>'+
     '<button class="btn" id="wbExpJson">存草稿</button>'+
@@ -644,7 +648,7 @@ function renderWb(){
     const syncBtn=rem<-0.5?'<div class="wb-cap" style="justify-content:flex-end"><button class="chbtn" data-syncadd="'+h(cp.code)+'" data-v="'+fitAdd+'" title="将超额缺口同步进临时追加（百元取整）">补齐缺口</button></div>':(addV>fitAdd?'<div class="wb-cap" style="justify-content:flex-end"><button class="chbtn" data-syncadd="'+h(cp.code)+'" data-v="'+fitAdd+'" title="按当前已填金额收平多余的临时追加">对齐已填</button></div>':'');
     const remCls=rem<-0.5?'over':Math.abs(rem)<1&&poolTot>0?'done':'';
     const tag=cp.isDiscount?(cp.regional?'<span class="chip follow">区域自主</span>':cp.broad?'<span class="chip nodata">宽口径</span>':'<span class="chip ok">折扣</span>'):'<span class="chip" style="background:#f1e8ff;color:#6d28d9">陈列/上市</span>';
-    html+='<tr class="'+(skipped?'skip':'')+'"><td class="fix"><div style="display:flex;align-items:flex-start;gap:6px"><input type="checkbox" data-cpchk="'+h(cp.code)+'"'+(skipped?'':' checked')+' style="margin-top:3px;cursor:pointer" title="取消勾选可临时排除此活动"><div><div><b>'+h(cp.desc)+'</b> '+tag+'</div><div class="sub">'+h(cp.code)+' · '+(BU[cp.bu]||cp.bu)+' · '+(cp.start?cp.start.slice(5):'')+'~'+(cp.end?cp.end.slice(5):'')+'</div></div></div></td>'+
+    html+='<tr class="'+(skipped?'skip':'')+'"><td class="fix"><div style="display:flex;align-items:flex-start;gap:6px"><input type="checkbox" data-cpchk="'+h(cp.code)+'"'+(skipped?'':' checked')+' style="margin-top:3px;cursor:pointer" title="取消勾选可临时排除此活动"><div style="flex:1;min-width:0"><div><b>'+h(cp.desc)+'</b> '+tag+'</div><div class="sub">'+h(cp.code)+' · '+(BU[cp.bu]||cp.bu)+' · '+(cp.start?cp.start.slice(5):'')+'~'+(cp.end?cp.end.slice(5):'')+'</div></div><button data-rmcp="'+h(cp.code)+'" title="移出工作台（可从上方移入活动加回）" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1">×</button></div></td>'+
       '<td class="n">'+money(cp.balance)+'</td>'+
       '<td class="n"><input class="wb-in add" type="number" step="100" min="0" data-add="'+h(cp.code)+'" value="'+(addV||'')+'" placeholder="0">'+syncBtn+'</td>'+
       '<td class="n wb-rem '+remCls+'">'+(Math.abs(rem)<1&&poolTot>0?'已分配':money(rem))+'</td>';
@@ -710,8 +714,22 @@ function renderWb(){
   };
   el.querySelector('#wbAddZero').onchange=e=>{
     const code=e.target.value;if(!code)return;
-    if(!(WBD.extraCps||[]).includes(code)){(WBD.extraCps||=[]).push(code);saveWBD();renderWb()}
+    WBD.hideCps=(WBD.hideCps||[]).filter(x=>x!==code);
+    WBD.skipCps=(WBD.skipCps||[]).filter(x=>x!==code);
+    const cpObj=(D.allCps||[]).find(c=>c.code===code);
+    if(cpObj&&cpObj.balance<D.minBalance&&!(WBD.extraCps||[]).includes(code))(WBD.extraCps||=[]).push(code);
+    saveWBD();renderWb();
   };
+  el.querySelectorAll('button[data-rmcp]').forEach(b=>b.onclick=()=>{
+    const code=b.dataset.rmcp;
+    WBD.extraCps=(WBD.extraCps||[]).filter(x=>x!==code);
+    WBD.skipCps=(WBD.skipCps||[]).filter(x=>x!==code);
+    const cpObj=(D.allCps||[]).find(c=>c.code===code);
+    if(cpObj&&cpObj.balance>=D.minBalance&&!(WBD.hideCps||[]).includes(code))(WBD.hideCps||=[]).push(code);
+    delete WBD.add[code];
+    Object.keys(WBD.alloc).forEach(k=>{if(k.startsWith(code+'|'))delete WBD.alloc[k]});
+    saveWBD();renderWb();
+  });
   el.querySelectorAll('button[data-mv]').forEach(b=>b.onclick=()=>{
     const i=+b.dataset.mv,d=+b.dataset.d,j=i+d;
     if(j<0||j>=WBP.cols.length)return;
@@ -786,7 +804,7 @@ function renderWb(){
   };
   el.querySelector('#wbReset').onclick=()=>{
     if(!confirm('确认清空本轮已填的分配金额与临时追加？'))return;
-    WBD.alloc={};WBD.add={};WBD.extraCps=[];WBD.chSel={};WBD.skipCps=[];saveWBD();renderWb();
+    WBD.alloc={};WBD.add={};WBD.extraCps=[];WBD.chSel={};WBD.skipCps=[];WBD.hideCps=[];saveWBD();renderWb();
   };
 }
 
@@ -821,7 +839,7 @@ function csvCell(v){const s=String(v??'').replace(/"/g,'""');return /[",\\n\\r]/
 function exportWbCsv(){
   const headers=['客户编码','客户名称','客户简称','对账子列','CP号','活动名','BU','活动类型','资金来源','渠道','归属月份','拟分金额(元)','费率','对应需出货(元)','主推SKU','主推产品名','推荐产品组','需排除PL','活动日期','适用渠道(CP)','促销品牌(MG1)','活动机制','备注草稿'];
   const rows=[];
-  const skipSet=new Set(WBD.skipCps||[]);
+  const skipSet=new Set([...(WBD.skipCps||[]),...(WBD.hideCps||[])]);
   const cps=(D.allCps||[]).filter(c=>!skipSet.has(c.code));
   for(const cp of cps){
     const addV=Number(WBD.add[cp.code])||0;
