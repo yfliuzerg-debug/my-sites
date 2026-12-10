@@ -451,6 +451,27 @@ function buildScope(cp: CP, pool: Meta[]) {
       if (items.length && pool.some(hit)) { itemMatch = hit; itemLabel = phrase.trim(); }
       else if (items.length) itemMiss = phrase.trim();
     }
+  } else if (cp.bu === "dairy") {
+    const isTin = (m: Meta) => /听/.test(m.s3) || /听/.test(m.name);
+    const isBag350 = (m: Meta) => /350g|14x25g/i.test(`${m.s3} ${m.name}`);
+    const isTube = (m: Meta) => /支装/.test(m.s3) || /支装/.test(m.name) || (norm(m.s2) === "ealgetube" && !/小条/.test(`${m.s3} ${m.name}`));
+    const isCream250 = (m: Meta) => /淡奶油|奶油|cream/i.test(`${m.s2} ${m.s3} ${m.name}`) && /250ml/i.test(m.name);
+    if (/蓝绿听/.test(text) && /350g袋/i.test(text)) {
+      itemMatch = (m) => ["seniorblue", "seniorgreen"].includes(norm(m.s2)) && (isTin(m) || isBag350(m));
+      itemLabel = "中老年蓝绿听 + 350g袋装";
+    } else if (/蓝绿听/.test(text)) {
+      itemMatch = (m) => ["seniorblue", "seniorgreen"].includes(norm(m.s2)) && isTin(m);
+      itemLabel = "中老年蓝绿听";
+    } else if (/蓝袋\s*350g|350g\s*蓝袋/i.test(text)) {
+      itemMatch = (m) => norm(m.s2) === "seniorblue" && isBag350(m);
+      itemLabel = "怡养蓝袋350g";
+    } else if (/支装炼奶|炼奶支装/.test(text) && /250ml淡奶油/i.test(text)) {
+      itemMatch = (m) => isTube(m) || isCream250(m);
+      itemLabel = "支装炼奶 + 250ml淡奶油";
+    } else if (/支装炼奶|炼奶支装/.test(text)) {
+      itemMatch = isTube;
+      itemLabel = "炼奶支装";
+    }
   }
   const timed: { from: string; channel: string; label: string }[] = [];
   for (const m of text.matchAll(/(\d{1,2})月(\d{1,2})日起[^。；;]*?(SM|HM|WS|MM)门店不得核销\s*([0-9A-Za-z_.\-]+)/g)) {
@@ -1303,6 +1324,8 @@ const KW: [RegExp, (h: string, m: Meta) => boolean][] = [
   [/糖律/, (h) => h.includes("糖律") || h.includes("gicontrol") || h.includes("控糖")],
   [/羊/, (h) => h.includes("羊")],
   [/高钙/, (h) => h.includes("高钙")],
+  [/(?:蓝绿|蓝|绿)听/, (h) => h.includes("听")],
+  [/350g\s*袋|袋装\s*350g/i, (h) => /350g|14x25g/i.test(h)],
   [/礼盒|双听/, (h) => h.includes("礼盒") || h.includes("双听")],
   [/单听/, (h) => !(h.includes("礼盒") || h.includes("双听"))],
 ];
